@@ -62,7 +62,13 @@ public struct XcodeDerivedDataResolver: Sendable {
         guard let listData = await run([containerFlag, workspacePath, "-list", "-json"]),
               let listing = Self.parseList(listData)
         else {
-            logger.info("xcodebuild -list failed for \(workspacePath); cannot resolve Xcode DerivedData")
+            // A caller that cancels a speculative resolution for a path it no longer needs
+            // (ProcessRunner propagates cancellation as SIGTERM to the subprocess) looks
+            // identical here to a genuine `-list` failure. Only log the latter — a cancelled
+            // lookup isn't a failure the caller needs to see.
+            if !Task.isCancelled {
+                logger.info("xcodebuild -list failed for \(workspacePath); cannot resolve Xcode DerivedData")
+            }
             return nil
         }
 

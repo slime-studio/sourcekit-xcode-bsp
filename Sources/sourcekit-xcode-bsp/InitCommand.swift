@@ -25,6 +25,16 @@ struct InitCommand: AsyncParsableCommand {
         let detectedWorkspace = entries.first { $0.hasSuffix(".xcworkspace") }
             ?? entries.first { $0.hasSuffix(".xcodeproj") }
 
+        // Speculatively start resolving against the detected default right away, overlapping
+        // its ~3-6s xcodebuild subprocess cost with the time a human spends reading and
+        // answering the prompts below, rather than paying that cost only after both prompts
+        // return. If the user types something other than the detected default, resolveDerivedData
+        // discards this and reruns for the corrected path — no worse than not speculating at all.
+        let detectedWorkspacePath = detectedWorkspace.map { absolutePath($0, relativeTo: cwd) }
+        let speculativeResolution: Task<String?, Never>? = detectedWorkspacePath.map { path in
+            Task { await XcodeDerivedDataResolver().resolve(workspacePath: path) }
+        }
+
         let workspace = askRequired(
             "Workspace (.xcodeproj or .xcworkspace)",
             default: detectedWorkspace
@@ -33,17 +43,11 @@ struct InitCommand: AsyncParsableCommand {
             "Platform (iphonesimulator, macosx, …; empty = let SwiftBuild choose)",
             default: "iphonesimulator"
         )
-        // Resolved once, now, and baked into the file — not re-resolved on every `serve`
-        // launch. If Xcode's DerivedData location ever changes (a different selected Xcode,
-        // a custom Derived Data preference, or the project moving), re-run `init` to refresh
-        // this value; buildServer.json's other fields (workspace, platform) already work the
-        // same way, so this isn't a new way of using the file.
-        say("Resolving Xcode's DerivedData location…")
-        let resolvedWorkspacePath = workspace.hasPrefix("/")
-            ? workspace
-            : ((cwd as NSString).appendingPathComponent(workspace) as NSString).standardizingPath
-        let resolvedDerivedData = await XcodeDerivedDataResolver().resolve(
-            workspacePath: resolvedWorkspacePath
+        let resolvedDerivedData = await resolveDerivedData(
+            workspace: workspace,
+            cwd: cwd,
+            speculatedPath: detectedWorkspacePath,
+            speculativeResolution: speculativeResolution
         )
         let buildRoot = ask(
             resolvedDerivedData != nil
@@ -70,6 +74,29 @@ struct InitCommand: AsyncParsableCommand {
         try (json + "\n").write(toFile: outPath, atomically: true, encoding: .utf8)
         say("\nWrote \(outPath)")
         say("Advanced options (serviceBundlePath) can be added by hand.")
+    }
+
+    /// Resolves Xcode's DerivedData root for `workspace`, reusing `speculativeResolution` when
+    /// the user's answer matches `speculatedPath` and running fresh otherwise.
+    ///
+    /// Resolved once, now, and baked into the file — not re-resolved on every `serve` launch.
+    /// If Xcode's DerivedData location ever changes (a different selected Xcode, a custom
+    /// Derived Data preference, or the project moving), re-run `init` to refresh this value;
+    /// buildServer.json's other fields (workspace, platform) already work the same way, so
+    /// this isn't a new way of using the file.
+    private func resolveDerivedData(
+        workspace: String,
+        cwd: String,
+        speculatedPath: String?,
+        speculativeResolution: Task<String?, Never>?
+    ) async -> String? {
+        let resolvedWorkspacePath = absolutePath(workspace, relativeTo: cwd)
+        say("Resolving Xcode's DerivedData location…")
+        if resolvedWorkspacePath == speculatedPath, let speculativeResolution {
+            return await speculativeResolution.value
+        }
+        speculativeResolution?.cancel()
+        return await XcodeDerivedDataResolver().resolve(workspacePath: resolvedWorkspacePath)
     }
 
     // MARK: - Prompts
@@ -113,5 +140,11 @@ struct InitCommand: AsyncParsableCommand {
 
     private func say(_ s: String) {
         write(s + "\n")
+    }
+
+    /// Resolves `path` to an absolute path, joining it to `directory` first if it's relative.
+    private func absolutePath(_ path: String, relativeTo directory: String) -> String {
+        if path.hasPrefix("/") { return path }
+        return ((directory as NSString).appendingPathComponent(path) as NSString).standardizingPath
     }
 }

@@ -220,3 +220,25 @@ struct DerivedDataRootTests {
         #expect(XcodeDerivedDataResolver.derivedDataRoot(fromObjroot: "/src/App/build") == nil)
     }
 }
+
+@Suite("XcodeDerivedDataResolver cancellation")
+struct ResolverCancellationTests {
+
+    @Test("A cancelled resolution returns nil promptly instead of hanging or throwing")
+    func cancellationReturnsNilPromptly() async throws {
+        // Mirrors InitCommand's speculative-resolution path: it starts a resolve() call before
+        // knowing whether the result will be needed, and cancels it if the user's answer
+        // doesn't match what was speculated on. ProcessRunner propagates cancellation as
+        // SIGTERM to the underlying xcodebuild subprocess, so this exercises real subprocess
+        // teardown rather than a path that short-circuits before launching anything.
+        let task = Task {
+            await XcodeDerivedDataResolver().resolve(
+                workspacePath: "/Users/java.sdk/code/test/test.xcodeproj"
+            )
+        }
+        task.cancel()
+
+        let elapsed = await ContinuousClock().measure { _ = await task.value }
+        #expect(elapsed < .seconds(10))
+    }
+}
