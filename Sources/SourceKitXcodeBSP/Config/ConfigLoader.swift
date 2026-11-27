@@ -189,12 +189,17 @@ public enum ConfigLoader {
     ///     root for the workspace, falling back to `.build/derived-data` if that fails.
     ///   - synchronousBuildDescriptionSerialization: Optional toggle to write build descriptions
     ///     before SourceKit-LSP receives their target-change notification.
+    ///   - serviceBundlePath: Optional path to the `SWBBuildService` executable to use. When
+    ///     nil, the server resolves this dynamically on every launch (see
+    ///     `BuildServiceProviderFactory`); `init` bakes a concrete value here when it has
+    ///     already resolved one, for the same reason it bakes `buildRoot`.
     public static func renderConfig(
         argv: [String],
         workspace: String,
         platform: String? = nil,
         buildRoot: String? = nil,
         synchronousBuildDescriptionSerialization: Bool? = nil,
+        serviceBundlePath: String? = nil,
         name: String = "sourcekit-xcode-bsp",
         version: String = "0.1.0",
         bspVersion: String = "2.1.0",
@@ -210,12 +215,14 @@ public enum ConfigLoader {
             let buildRoot: String?
             let platform: String?
             let synchronousBuildDescriptionSerialization: Bool?
+            let serviceBundlePath: String?
         }
 
         let doc = Document(
             name: name, version: version, bspVersion: bspVersion, languages: languages,
             argv: argv, workspace: workspace, buildRoot: buildRoot, platform: platform,
-            synchronousBuildDescriptionSerialization: synchronousBuildDescriptionSerialization
+            synchronousBuildDescriptionSerialization: synchronousBuildDescriptionSerialization,
+            serviceBundlePath: serviceBundlePath
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

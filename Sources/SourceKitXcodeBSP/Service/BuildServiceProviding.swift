@@ -55,7 +55,11 @@ public struct BuildServiceProviderFactory: Sendable {
     /// Xcode 27 shipped the first Xcode-bundled SWBBuildService verified compatible
     /// (end-to-end session + real build) with the swift-build revision this project pins.
     /// Below this version the co-located, pinned bundle remains the safer default.
-    static let minimumXcodeVersionForBundledService = 27
+    ///
+    /// Public so `InitCommand` can make the same version-gated decision once, at `init` time,
+    /// and bake its result into `serviceBundlePath` — rather than duplicating the threshold
+    /// in a second place, which would drift if it ever changes here.
+    public static let minimumXcodeVersionForBundledService = 27
 
     public let serviceBundlePath: String?
     public let synchronousBuildDescriptionSerialization: Bool
@@ -142,7 +146,11 @@ public struct BuildServiceProviderFactory: Sendable {
     /// Xcode's own SWBBuildService, when the detected Xcode is new enough to prefer it
     /// over the pinned, co-located bundle. `nil` below `minimumXcodeVersionForBundledService`
     /// or when Xcode's build service couldn't be located.
-    static func preferredXcodeBundledServiceBundlePath(
+    ///
+    /// Public for the same reason as `minimumXcodeVersionForBundledService`: `InitCommand`
+    /// makes this exact decision once, at `init` time, instead of re-deriving it on every
+    /// `serve` launch.
+    public static func preferredXcodeBundledServiceBundlePath(
         xcodeVersion: XcodeVersion,
         xcodeServiceBundlePath: String?
     ) -> String? {
@@ -158,14 +166,22 @@ public struct BuildServiceProviderFactory: Sendable {
             return FileManager.default.isExecutableFile(atPath: serviceURL.path) ? serviceURL.path : nil
         }()
 
-        // Best-effort: if Xcode's version/path can't be resolved (e.g. xcode-select
-        // misconfigured), fall back to the co-located bundle rather than failing startup.
-        let resolvedXcodePaths = try? await xcodePaths.resolve()
-        let xcodeBundledServiceBundlePath = resolvedXcodePaths.flatMap {
-            Self.preferredXcodeBundledServiceBundlePath(
-                xcodeVersion: $0.version,
-                xcodeServiceBundlePath: $0.swbBuildService
-            )
+        // An explicit serviceBundlePath is always authoritative (see environmentAssignments),
+        // so resolving Xcode's version/path would be wasted work in that case — skip it. This
+        // matters more than the resolve() cost alone (a few ms) suggests: once init starts
+        // baking a resolved path into serviceBundlePath, this is the common case, not the rare
+        // one.
+        var xcodeBundledServiceBundlePath: String?
+        if serviceBundlePath == nil {
+            // Best-effort: if Xcode's version/path can't be resolved (e.g. xcode-select
+            // misconfigured), fall back to the co-located bundle rather than failing startup.
+            let resolvedXcodePaths = try? await xcodePaths.resolve()
+            xcodeBundledServiceBundlePath = resolvedXcodePaths.flatMap {
+                Self.preferredXcodeBundledServiceBundlePath(
+                    xcodeVersion: $0.version,
+                    xcodeServiceBundlePath: $0.swbBuildService
+                )
+            }
         }
 
         for assignment in Self.environmentAssignments(
