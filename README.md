@@ -72,9 +72,9 @@ sourcekit-lsp reads `buildServer.json` and launches this server over stdio. Bare
 | Field | Required | Description |
 |-------|----------|-------------|
 | `workspace` | Yes | Path to `.xcodeproj` or `.xcworkspace`, relative to this file or absolute |
-| `buildRoot` | No | Build artifacts directory. Defaults to `.build/derived-data` |
+| `buildRoot` | No | Build artifacts directory. Defaults to Xcode's own DerivedData root for the workspace, resolved by asking `xcodebuild` — so it follows Xcode's **Settings → Locations → Derived Data** setting, including a custom location. The module cache is then shared and Xcode's build products are reusable. Writes go to the `Index.noindex/Build` arena, never Xcode's regular build arena. Falls back to `.build/derived-data` (not shared) if the root can't be resolved; the server logs which source it used |
 | `platform` | No | Run destination, such as `iphonesimulator`, `iphoneos`, or `macosx`. `init` defaults to `iphonesimulator`. If omitted, swift-build chooses one |
-| `serviceBundlePath` | No | Path to `SWBBuildServiceBundle`. Defaults to the copy next to the binary |
+| `serviceBundlePath` | No | Path to the `SWBBuildService` executable to use. `init` resolves this once and bakes it in when the selected Xcode is 27+ (preferring Xcode's own bundled build service); otherwise omitted, and the server falls back to the copy co-located with the binary. If a different Xcode is later selected, re-run `init` — unlike `buildRoot`, a stale baked path here can fail the build service outright rather than just degrading quietly |
 | `synchronousBuildDescriptionSerialization` | No | Write the build description before notifying SourceKit-LSP, so the first diagnostics are not empty. Defaults to `true` |
 
 ## Development

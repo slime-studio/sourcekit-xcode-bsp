@@ -1,12 +1,17 @@
 import Foundation
 
+private let logger = StderrLogger(category: "build-root")
+
 /// Configuration loaded from buildServer.json.
 public struct BuildServerConfig: Sendable, Codable {
     /// Path to `.xcworkspace` or `.xcodeproj` (absolute or relative to buildServer.json).
     public let workspace: String
 
     /// Optional path to build root (Xcode's DerivedData directory for this workspace).
-    /// If not specified, uses `.build/derived-data` in the workspace directory.
+    /// `init` resolves Xcode's own DerivedData root once (see `XcodeDerivedDataResolver`) and
+    /// bakes it in here when found. If not specified — predating that feature, hand-written,
+    /// or because resolution failed — the server does not try to resolve it dynamically; it
+    /// falls back to `.build/derived-data` in the workspace directory, full stop.
     public let buildRoot: String?
 
     /// Target platform for builds (optional).
@@ -100,6 +105,14 @@ public enum ConfigLoader {
 
     /// Resolves the build root path from configuration.
     ///
+    /// An explicit `buildRoot` in `buildServer.json` is always authoritative. No live
+    /// resolution happens here as a fallback when it's absent — that decision belongs
+    /// entirely to `init` (`InitCommand`, via `XcodeDerivedDataResolver`), made once and
+    /// baked into `buildRoot` when it applies. A config without that field set (predating
+    /// this feature, hand-written, or where resolution failed at `init` time) gets
+    /// `.build/derived-data`, full stop, until `init` is re-run — this does not re-attempt
+    /// the `xcodebuild` subprocess chain on every `serve` launch.
+    ///
     /// - Parameters:
     ///   - config: The loaded configuration.
     ///   - directory: Directory to resolve relative paths against.
@@ -108,7 +121,33 @@ public enum ConfigLoader {
         config: BuildServerConfig,
         relativeTo directory: String
     ) -> String {
-        guard let configuredPath = config.buildRoot else {
+        let resolved = buildRoot(configuredPath: config.buildRoot, directory: directory, xcodeDerivedDataRoot: nil)
+        // Log which source won. A silent fallback previously made a completely broken
+        // DerivedData resolution indistinguishable from a working one.
+        if config.buildRoot != nil {
+            logger.info("Build root from buildServer.json: \(resolved)")
+        } else {
+            logger.info("Build root fallback, NOT shared with Xcode: \(resolved)")
+        }
+        return resolved
+    }
+
+    /// Picks the final build root given an already-resolved (or absent) Xcode DerivedData
+    /// root. Pure and independent of `XcodeDerivedDataResolver`/`xcodebuild`, so it can be
+    /// tested directly without launching a real subprocess.
+    ///
+    /// - Parameters:
+    ///   - configuredPath: `config.buildRoot` from `buildServer.json`; authoritative when present.
+    ///   - directory: Directory to resolve relative `configuredPath` values against.
+    ///   - xcodeDerivedDataRoot: Xcode's own DerivedData root for the workspace, already
+    ///     resolved by the caller; used when `configuredPath` is absent.
+    static func buildRoot(
+        configuredPath: String?,
+        directory: String,
+        xcodeDerivedDataRoot: String?
+    ) -> String {
+        guard let configuredPath else {
+            if let xcodeDerivedDataRoot { return xcodeDerivedDataRoot }
             // Default to .build/derived-data in workspace directory
             return (directory as NSString).appendingPathComponent(".build/derived-data")
         }
@@ -131,15 +170,22 @@ public enum ConfigLoader {
     ///   - argv: Command the LSP client runs to launch the server (the sourcekit-xcode-bsp binary path).
     ///   - workspace: Path to `.xcodeproj`/`.xcworkspace` (absolute or relative to the file).
     ///   - platform: Optional run-destination platform (e.g. `iphonesimulator`).
-    ///   - buildRoot: Optional build root; when nil the server defaults to `.build/derived-data`.
+    ///   - buildRoot: Optional build root; when nil `serve` uses `.build/derived-data` without
+    ///     trying to resolve Xcode's own DerivedData root live — `init` resolves that once and
+    ///     passes the result here when it applies.
     ///   - synchronousBuildDescriptionSerialization: Optional toggle to write build descriptions
     ///     before SourceKit-LSP receives their target-change notification.
+    ///   - serviceBundlePath: Optional path to the `SWBBuildService` executable to use. When
+    ///     nil, the server resolves this dynamically on every launch (see
+    ///     `BuildServiceProviderFactory`); `init` bakes a concrete value here when it has
+    ///     already resolved one, for the same reason it bakes `buildRoot`.
     public static func renderConfig(
         argv: [String],
         workspace: String,
         platform: String? = nil,
         buildRoot: String? = nil,
         synchronousBuildDescriptionSerialization: Bool? = nil,
+        serviceBundlePath: String? = nil,
         name: String = "sourcekit-xcode-bsp",
         version: String = "0.1.0",
         bspVersion: String = "2.1.0",
@@ -155,12 +201,14 @@ public enum ConfigLoader {
             let buildRoot: String?
             let platform: String?
             let synchronousBuildDescriptionSerialization: Bool?
+            let serviceBundlePath: String?
         }
 
         let doc = Document(
             name: name, version: version, bspVersion: bspVersion, languages: languages,
             argv: argv, workspace: workspace, buildRoot: buildRoot, platform: platform,
-            synchronousBuildDescriptionSerialization: synchronousBuildDescriptionSerialization
+            synchronousBuildDescriptionSerialization: synchronousBuildDescriptionSerialization,
+            serviceBundlePath: serviceBundlePath
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
