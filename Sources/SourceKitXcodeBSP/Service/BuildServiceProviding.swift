@@ -51,6 +51,13 @@ public protocol BuildServiceSessionProviding: Sendable {
 /// SwiftBuild reads service configuration from environment variables before the
 /// out-of-process `SWBBuildService` launches, so all env setup must happen here,
 /// before `make()` calls `SWBBuildService(connectionMode: .outOfProcess)`.
+///
+/// Deliberately does not resolve Xcode's version/path itself, even as a fallback when
+/// `serviceBundlePath` is absent — that decision belongs entirely to `InitCommand`, made once
+/// and baked into `serviceBundlePath` (see `preferredXcodeBundledServiceBundlePath`). A config
+/// without that field set (predating this feature, hand-written, or generated while on an
+/// older Xcode) gets the co-located pinned bundle, full stop, until `init` is re-run — this
+/// factory does not re-derive the decision on every launch.
 public struct BuildServiceProviderFactory: Sendable {
     /// Xcode 27 shipped the first Xcode-bundled SWBBuildService verified compatible
     /// (end-to-end session + real build) with the swift-build revision this project pins.
@@ -64,7 +71,6 @@ public struct BuildServiceProviderFactory: Sendable {
     public let serviceBundlePath: String?
     public let synchronousBuildDescriptionSerialization: Bool
     private let environment: any EnvironmentRepository
-    private let xcodePaths: XcodePathsService
 
     public init(
         serviceBundlePath: String? = nil,
@@ -74,11 +80,10 @@ public struct BuildServiceProviderFactory: Sendable {
         self.serviceBundlePath = serviceBundlePath
         self.synchronousBuildDescriptionSerialization = synchronousBuildDescriptionSerialization
         self.environment = environment
-        xcodePaths = XcodePathsService(environment: environment)
     }
 
     public func make() async throws -> any BuildServiceProviding {
-        await configureEnvironment()
+        configureEnvironment()
         let service = try await SWBBuildService(connectionMode: .outOfProcess, serviceBundleURL: nil)
         return RealBuildServiceProvider(service: service)
     }
@@ -97,12 +102,11 @@ public struct BuildServiceProviderFactory: Sendable {
     /// handed to the framework.
     ///
     /// Preference order: an explicit `serviceBundlePath` from `buildServer.json` is always
-    /// authoritative. Otherwise, on Xcode `minimumXcodeVersionForBundledService`+ we prefer
-    /// Xcode's own bundled SWBBuildService over the pinned one co-located alongside this
-    /// executable — Apple's build stays current with the installed toolchain/SDKs without
-    /// us re-vendoring swift-build on every Xcode release. Below that version (or when Xcode's
-    /// service can't be found) we fall back to the co-located pinned bundle, which is the one
-    /// actually verified against the swift-build revision this project builds against.
+    /// authoritative. Otherwise, `xcodeBundledServiceBundlePath` wins over the co-located
+    /// pinned bundle — but this factory never computes that value itself (see the type-level
+    /// comment); it's always `nil` here in practice, since `InitCommand` already folded the
+    /// `minimumXcodeVersionForBundledService` decision into `serviceBundlePath` when it
+    /// applied. The parameter exists so this function's contract stays general and testable.
     ///
     /// Pure and independent of `EnvironmentRepository`/`SWBBuildService`, so it can be
     /// tested directly without a fake environment or launching a real out-of-process service.
@@ -110,8 +114,8 @@ public struct BuildServiceProviderFactory: Sendable {
     /// - Parameters:
     ///   - serviceBundlePath: Explicit service executable path from `buildServer.json`
     ///     (`serviceBundlePath`). Authoritative when present.
-    ///   - xcodeBundledServiceBundlePath: Xcode's own SWBBuildService executable, already
-    ///     gated to `nil` unless the detected Xcode is `minimumXcodeVersionForBundledService`+.
+    ///   - xcodeBundledServiceBundlePath: Xcode's own SWBBuildService executable. Always `nil`
+    ///     from `configureEnvironment()` in practice — see the type-level comment.
     ///   - coLocatedServiceBundlePath: Path to the `SWBBuildServiceBundle` co-located next
     ///     to this executable, if one exists there. Used as the final fallback default.
     static func environmentAssignments(
@@ -158,7 +162,7 @@ public struct BuildServiceProviderFactory: Sendable {
         return xcodeServiceBundlePath
     }
 
-    private func configureEnvironment() async {
+    private func configureEnvironment() {
         let coLocatedServiceBundlePath: String? = {
             guard let execURL = Bundle.main.executableURL else { return nil }
             let serviceURL = execURL.deletingLastPathComponent()
@@ -166,28 +170,13 @@ public struct BuildServiceProviderFactory: Sendable {
             return FileManager.default.isExecutableFile(atPath: serviceURL.path) ? serviceURL.path : nil
         }()
 
-        // An explicit serviceBundlePath is always authoritative (see environmentAssignments),
-        // so resolving Xcode's version/path would be wasted work in that case — skip it. This
-        // matters more than the resolve() cost alone (a few ms) suggests: once init starts
-        // baking a resolved path into serviceBundlePath, this is the common case, not the rare
-        // one.
-        var xcodeBundledServiceBundlePath: String?
-        if serviceBundlePath == nil {
-            // Best-effort: if Xcode's version/path can't be resolved (e.g. xcode-select
-            // misconfigured), fall back to the co-located bundle rather than failing startup.
-            let resolvedXcodePaths = try? await xcodePaths.resolve()
-            xcodeBundledServiceBundlePath = resolvedXcodePaths.flatMap {
-                Self.preferredXcodeBundledServiceBundlePath(
-                    xcodeVersion: $0.version,
-                    xcodeServiceBundlePath: $0.swbBuildService
-                )
-            }
-        }
-
+        // No Xcode version/path resolution here, even as a fallback when serviceBundlePath is
+        // absent — see the type-level comment. That decision is InitCommand's alone, made once
+        // and baked in; this factory only ever sees its result (or its absence).
         for assignment in Self.environmentAssignments(
             serviceBundlePath: serviceBundlePath,
             synchronousBuildDescriptionSerialization: synchronousBuildDescriptionSerialization,
-            xcodeBundledServiceBundlePath: xcodeBundledServiceBundlePath,
+            xcodeBundledServiceBundlePath: nil,
             coLocatedServiceBundlePath: coLocatedServiceBundlePath
         ) {
             environment.set(assignment.key, value: assignment.value, overwrite: assignment.overwrite)
