@@ -125,41 +125,27 @@ struct BuildRootTests {
     func explicitAbsolutePath() {
         let result = ConfigLoader.buildRoot(
             configuredPath: "/explicit/root",
-            directory: "/workspace",
-            xcodeDerivedDataRoot: "/xcode/derived-data/App-abc123"
+            directory: "/workspace"
         )
 
         #expect(result == "/explicit/root")
     }
 
-    @Test("An explicit relative configuredPath wins over the Xcode DerivedData root")
-    func explicitPathWinsOverXcodeRoot() {
+    @Test("An explicit relative configuredPath is resolved against directory")
+    func explicitRelativePath() {
         let result = ConfigLoader.buildRoot(
             configuredPath: "build",
-            directory: "/workspace",
-            xcodeDerivedDataRoot: "/xcode/derived-data/App-abc123"
+            directory: "/workspace"
         )
 
         #expect(result == "/workspace/build")
     }
 
-    @Test("Uses the resolved Xcode DerivedData root when no explicit configuredPath is set")
-    func usesXcodeRootWhenNoExplicitPath() {
-        let result = ConfigLoader.buildRoot(
-            configuredPath: nil,
-            directory: "/workspace",
-            xcodeDerivedDataRoot: "/xcode/derived-data/App-abc123"
-        )
-
-        #expect(result == "/xcode/derived-data/App-abc123")
-    }
-
-    @Test("Falls back to .build/derived-data when neither an explicit path nor an Xcode root is available")
+    @Test("Falls back to .build/derived-data when no explicit configuredPath is set")
     func fallsBackToDefault() {
         let result = ConfigLoader.buildRoot(
             configuredPath: nil,
-            directory: "/workspace",
-            xcodeDerivedDataRoot: nil
+            directory: "/workspace"
         )
 
         #expect(result == "/workspace/.build/derived-data")

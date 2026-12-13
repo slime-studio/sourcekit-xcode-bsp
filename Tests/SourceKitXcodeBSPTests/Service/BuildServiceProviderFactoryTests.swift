@@ -9,7 +9,6 @@ struct BuildServiceProviderFactoryTests {
         let assignments = BuildServiceProviderFactory.environmentAssignments(
             serviceBundlePath: nil,
             synchronousBuildDescriptionSerialization: true,
-            xcodeBundledServiceBundlePath: nil,
             coLocatedServiceBundlePath: nil
         )
 
@@ -23,7 +22,6 @@ struct BuildServiceProviderFactoryTests {
         let assignments = BuildServiceProviderFactory.environmentAssignments(
             serviceBundlePath: nil,
             synchronousBuildDescriptionSerialization: false,
-            xcodeBundledServiceBundlePath: nil,
             coLocatedServiceBundlePath: nil
         )
 
@@ -32,12 +30,11 @@ struct BuildServiceProviderFactoryTests {
         ))
     }
 
-    @Test("An explicit serviceBundlePath overwrites any inherited value, and wins over every fallback")
+    @Test("An explicit serviceBundlePath overwrites any inherited value, and wins over the co-located fallback")
     func explicitServiceBundlePathOverwrites() {
         let assignments = BuildServiceProviderFactory.environmentAssignments(
             serviceBundlePath: "/explicit/SWBBuildService",
             synchronousBuildDescriptionSerialization: true,
-            xcodeBundledServiceBundlePath: "/xcode/SWBBuildService",
             coLocatedServiceBundlePath: "/colocated/SWBBuildService"
         )
 
@@ -48,41 +45,11 @@ struct BuildServiceProviderFactoryTests {
         #expect(assignments.filter { $0.key == "SWBBUILDSERVICE_PATH" }.count == 1)
     }
 
-    @Test("The Xcode-bundled path takes priority over the co-located path, without overwriting")
-    func xcodeBundledPathTakesPriorityOverCoLocated() {
-        let assignments = BuildServiceProviderFactory.environmentAssignments(
-            serviceBundlePath: nil,
-            synchronousBuildDescriptionSerialization: true,
-            xcodeBundledServiceBundlePath: "/xcode/SWBBuildService",
-            coLocatedServiceBundlePath: "/colocated/SWBBuildService"
-        )
-
-        #expect(assignments.contains(
-            .init(key: "SWBBUILDSERVICE_PATH", value: "/xcode/SWBBuildService", overwrite: false)
-        ))
-        #expect(assignments.filter { $0.key == "SWBBUILDSERVICE_PATH" }.count == 1)
-    }
-
     @Test("The co-located fallback path does not overwrite an inherited value")
     func coLocatedPathDoesNotOverwrite() {
         let assignments = BuildServiceProviderFactory.environmentAssignments(
             serviceBundlePath: nil,
             synchronousBuildDescriptionSerialization: true,
-            xcodeBundledServiceBundlePath: nil,
-            coLocatedServiceBundlePath: "/colocated/SWBBuildService"
-        )
-
-        #expect(assignments.contains(
-            .init(key: "SWBBUILDSERVICE_PATH", value: "/colocated/SWBBuildService", overwrite: false)
-        ))
-    }
-
-    @Test("Falls back to the co-located path when no Xcode-bundled path is available")
-    func fallsBackToCoLocatedWhenXcodeBundledUnavailable() {
-        let assignments = BuildServiceProviderFactory.environmentAssignments(
-            serviceBundlePath: nil,
-            synchronousBuildDescriptionSerialization: true,
-            xcodeBundledServiceBundlePath: nil,
             coLocatedServiceBundlePath: "/colocated/SWBBuildService"
         )
 
@@ -96,7 +63,6 @@ struct BuildServiceProviderFactoryTests {
         let assignments = BuildServiceProviderFactory.environmentAssignments(
             serviceBundlePath: nil,
             synchronousBuildDescriptionSerialization: true,
-            xcodeBundledServiceBundlePath: nil,
             coLocatedServiceBundlePath: nil
         )
 

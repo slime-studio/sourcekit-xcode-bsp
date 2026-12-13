@@ -121,7 +121,7 @@ public enum ConfigLoader {
         config: BuildServerConfig,
         relativeTo directory: String
     ) -> String {
-        let resolved = buildRoot(configuredPath: config.buildRoot, directory: directory, xcodeDerivedDataRoot: nil)
+        let resolved = buildRoot(configuredPath: config.buildRoot, directory: directory)
         // Log which source won. A silent fallback previously made a completely broken
         // DerivedData resolution indistinguishable from a working one.
         if config.buildRoot != nil {
@@ -132,22 +132,18 @@ public enum ConfigLoader {
         return resolved
     }
 
-    /// Picks the final build root given an already-resolved (or absent) Xcode DerivedData
-    /// root. Pure and independent of `XcodeDerivedDataResolver`/`xcodebuild`, so it can be
-    /// tested directly without launching a real subprocess.
+    /// Picks the final build root given a configured path. Pure and independent of
+    /// `XcodeDerivedDataResolver`/`xcodebuild`, so it can be tested directly without
+    /// launching a real subprocess.
     ///
     /// - Parameters:
     ///   - configuredPath: `config.buildRoot` from `buildServer.json`; authoritative when present.
     ///   - directory: Directory to resolve relative `configuredPath` values against.
-    ///   - xcodeDerivedDataRoot: Xcode's own DerivedData root for the workspace, already
-    ///     resolved by the caller; used when `configuredPath` is absent.
     static func buildRoot(
         configuredPath: String?,
-        directory: String,
-        xcodeDerivedDataRoot: String?
+        directory: String
     ) -> String {
         guard let configuredPath else {
-            if let xcodeDerivedDataRoot { return xcodeDerivedDataRoot }
             // Default to .build/derived-data in workspace directory
             return (directory as NSString).appendingPathComponent(".build/derived-data")
         }
@@ -175,10 +171,10 @@ public enum ConfigLoader {
     ///     passes the result here when it applies.
     ///   - synchronousBuildDescriptionSerialization: Optional toggle to write build descriptions
     ///     before SourceKit-LSP receives their target-change notification.
-    ///   - serviceBundlePath: Optional path to the `SWBBuildService` executable to use. When
-    ///     nil, the server resolves this dynamically on every launch (see
-    ///     `BuildServiceProviderFactory`); `init` bakes a concrete value here when it has
-    ///     already resolved one, for the same reason it bakes `buildRoot`.
+    ///   - serviceBundlePath: Optional path to the `SWBBuildService` executable; when nil
+    ///     `serve` uses the co-located pinned bundle without trying to resolve Xcode's own
+    ///     bundled service live — `init` resolves that once and passes the result here when
+    ///     it applies.
     public static func renderConfig(
         argv: [String],
         workspace: String,
