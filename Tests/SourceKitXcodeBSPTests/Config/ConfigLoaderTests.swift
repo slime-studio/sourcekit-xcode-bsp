@@ -30,6 +30,7 @@ struct RenderConfigTests {
         #expect(dict["platform"] == nil)
         #expect(dict["buildRoot"] == nil)
         #expect(dict["synchronousBuildDescriptionSerialization"] == nil)
+        #expect(dict["serviceBundlePath"] == nil)
     }
 
     @Test("Emits optional fields with camelCase keys when provided")
@@ -39,13 +40,15 @@ struct RenderConfigTests {
             workspace: "A.xcodeproj",
             platform: "iphonesimulator",
             buildRoot: ".build/derived-data",
-            synchronousBuildDescriptionSerialization: true
+            synchronousBuildDescriptionSerialization: true,
+            serviceBundlePath: "/Applications/Xcode.app/.../SWBBuildService"
         )
         let dict = try parse(json)
 
         #expect(dict["platform"] as? String == "iphonesimulator")
         #expect(dict["buildRoot"] as? String == ".build/derived-data")
         #expect(dict["synchronousBuildDescriptionSerialization"] as? Bool == true)
+        #expect(dict["serviceBundlePath"] as? String == "/Applications/Xcode.app/.../SWBBuildService")
     }
 
     @Test("Emits false when synchronousBuildDescriptionSerialization is explicitly disabled")
@@ -77,7 +80,8 @@ struct RenderConfigTests {
             workspace: "A.xcodeproj",
             platform: "macosx",
             buildRoot: "build",
-            synchronousBuildDescriptionSerialization: true
+            synchronousBuildDescriptionSerialization: true,
+            serviceBundlePath: "/path/to/SWBBuildService"
         )
         let config = try JSONDecoder().decode(BuildServerConfig.self, from: Data(json.utf8))
 
@@ -85,6 +89,7 @@ struct RenderConfigTests {
         #expect(config.platform == "macosx")
         #expect(config.buildRoot == "build")
         #expect(config.synchronousBuildDescriptionSerialization == true)
+        #expect(config.serviceBundlePath == "/path/to/SWBBuildService")
     }
 
     @Test("Does not emit indexingEnabled")
@@ -110,5 +115,39 @@ struct RenderConfigTests {
         """
         let config = try JSONDecoder().decode(BuildServerConfig.self, from: Data(json.utf8))
         #expect(config.workspace == "A.xcodeproj")
+    }
+}
+
+@Suite("ConfigLoader.buildRoot")
+struct BuildRootTests {
+
+    @Test("An explicit absolute configuredPath is used as-is")
+    func explicitAbsolutePath() {
+        let result = ConfigLoader.buildRoot(
+            configuredPath: "/explicit/root",
+            directory: "/workspace"
+        )
+
+        #expect(result == "/explicit/root")
+    }
+
+    @Test("An explicit relative configuredPath is resolved against directory")
+    func explicitRelativePath() {
+        let result = ConfigLoader.buildRoot(
+            configuredPath: "build",
+            directory: "/workspace"
+        )
+
+        #expect(result == "/workspace/build")
+    }
+
+    @Test("Falls back to .build/derived-data when no explicit configuredPath is set")
+    func fallsBackToDefault() {
+        let result = ConfigLoader.buildRoot(
+            configuredPath: nil,
+            directory: "/workspace"
+        )
+
+        #expect(result == "/workspace/.build/derived-data")
     }
 }
