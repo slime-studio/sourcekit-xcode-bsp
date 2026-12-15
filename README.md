@@ -25,6 +25,21 @@ brew tap slime-studio/tap
 brew install sourcekit-xcode-bsp
 ```
 
+This installs the **stable** track: a `swift-build` revision that's been proven
+against this project's test suite and real projects, co-located with the binary.
+
+An **experimental** track is also available, tracking newer `swift-build`
+revisions than stable — for picking up Xcode 27+ SDK/toolchain support or fixes
+before stable's pin is advanced and proven. It requires Xcode 27+ and is less
+tested; `init`/`serve` behavior and `buildServer.json`'s schema are otherwise
+identical to stable.
+
+```bash
+brew install sourcekit-xcode-bsp --with-experimental
+```
+
+Switch back to stable with `brew reinstall sourcekit-xcode-bsp` (no flag).
+
 From source:
 
 ```bash
@@ -86,6 +101,19 @@ swiftlint lint
 ```
 
 Optional hook: `brew install pre-commit swiftlint && pre-commit install`. Commits then lint staged Swift files.
+
+### Experimental track maintenance
+
+The `experimental` branch carries exactly one commit on top of `main`: a newer
+`swift-build` pin in `Package.swift`. Rebase it onto `main` and re-bump that pin
+whenever a newer `swift-build` revision is worth trying (for example, a new Xcode
+beta's bundled build service needs it) — same bar used to pin `main`'s own
+revision. CI runs on `experimental` the same as `main`.
+
+Cut an experimental release by tagging that branch `X.Y.Z-experimental`, paired
+with the matching stable `X.Y.Z` tag on `main`. The release workflow builds it,
+requires Xcode 27+, publishes it as a GitHub prerelease, and opens a Homebrew tap
+PR updating the formula's experimental resource block.
 
 ## Troubleshooting
 

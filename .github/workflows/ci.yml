@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # `experimental` carries a more aggressively-updated swift-build pin than `main`
+    # (see the experimental distribution track in README); run CI on it too so a bad
+    # pin bump fails here, not after an experimental tag is already cut.
+    branches: [main, experimental]
   pull_request:
   workflow_dispatch:
 
