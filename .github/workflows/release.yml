@@ -4,6 +4,9 @@ on:
   push:
     tags:
       - '[0-9]*.[0-9]*.[0-9]*'
+      # Experimental releases, cut from the `experimental` branch (a more
+      # aggressively-updated swift-build pin than `main`'s) — see README.
+      - '[0-9]*.[0-9]*.[0-9]*-experimental'
 
 permissions:
   contents: write
@@ -14,8 +17,20 @@ jobs:
     outputs:
       asset-url: ${{ steps.package.outputs.asset-url }}
       sha256: ${{ steps.package.outputs.sha256 }}
+      is-experimental: ${{ steps.track.outputs.is_experimental }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Determine track
+        id: track
+        run: |
+          set -euo pipefail
+          tag="${{ github.ref_name }}"
+          if [[ "$tag" == *-experimental ]]; then
+            echo "is_experimental=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_experimental=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Select Xcode
         uses: maxim-lobanov/setup-xcode@v1
@@ -23,6 +38,21 @@ jobs:
           # This project requires Xcode 26+ (see README Requirements). Pin an exact
           # version here if `latest-stable` ever resolves below that floor.
           xcode-version: latest-stable
+
+      - name: Verify Xcode meets this track's floor
+        run: |
+          set -euo pipefail
+          required=26
+          if [[ "${{ steps.track.outputs.is_experimental }}" == "true" ]]; then
+            # The experimental track's swift-build pin tracks newer revisions that
+            # assume Xcode 27+'s bundled toolchain/SDKs (see README).
+            required=27
+          fi
+          major="$(xcodebuild -version | awk '/^Xcode/ { split($2, v, "."); print v[1] }')"
+          if (( major < required )); then
+            echo "::error::Selected Xcode $major is below this track's required floor ($required)"
+            exit 1
+          fi
 
       - name: Build universal release binary
         id: build
@@ -87,7 +117,12 @@ jobs:
           if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$tag" "$ASSET_PATH" --clobber
           else
-            gh release create "$tag" "$ASSET_PATH" --title "$tag" --generate-notes
+            flags=(--title "$tag" --generate-notes)
+            # Keep the experimental track out of the repo's "Latest" release slot.
+            if [[ "${{ steps.track.outputs.is_experimental }}" == "true" ]]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$tag" "$ASSET_PATH" "${flags[@]}"
           fi
 
   update-tap:
@@ -106,28 +141,42 @@ jobs:
           version="${{ github.ref_name }}"
           asset_url="${{ needs.build.outputs.asset-url }}"
           sha="${{ needs.build.outputs.sha256 }}"
-          # `0,/pattern/s` limits the substitution to the first match, so the `head do`
-          # block's source url/sha256 (if the formula has one) is left untouched.
-          sed -i "0,/^  url \".*\"\$/s|^  url \".*\"\$|  url \"${asset_url}\"|" Formula/sourcekit-xcode-bsp.rb
-          sed -i "0,/^  sha256 \".*\"\$/s|^  sha256 \".*\"\$|  sha256 \"${sha}\"|" Formula/sourcekit-xcode-bsp.rb
+          if [[ "${{ needs.build.outputs.is-experimental }}" == "true" ]]; then
+            # Rewrite only inside the `resource "experimental-asset" do ... end`
+            # block, by name rather than position, so the stable url/sha256 above
+            # it (and the head do block) are left untouched.
+            sed -i "/resource \"experimental-asset\" do/,/end/{
+              s|^    url \".*\"\$|    url \"${asset_url}\"|
+              s|^    sha256 \".*\"\$|    sha256 \"${sha}\"|
+            }" Formula/sourcekit-xcode-bsp.rb
+          else
+            # `0,/pattern/s` limits the substitution to the first match, so the
+            # `head do` and `resource "experimental-asset"` blocks are untouched.
+            sed -i "0,/^  url \".*\"\$/s|^  url \".*\"\$|  url \"${asset_url}\"|" Formula/sourcekit-xcode-bsp.rb
+            sed -i "0,/^  sha256 \".*\"\$/s|^  sha256 \".*\"\$|  sha256 \"${sha}\"|" Formula/sourcekit-xcode-bsp.rb
+          fi
 
       - name: Open PR
         env:
           GH_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
         run: |
           version="${{ github.ref_name }}"
+          track="stable"
+          if [[ "${{ needs.build.outputs.is-experimental }}" == "true" ]]; then
+            track="experimental"
+          fi
           branch="update/sourcekit-xcode-bsp-${version}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git config --global credential.helper ""
           git checkout -b "$branch"
           git add Formula/sourcekit-xcode-bsp.rb
-          git commit -m "Update sourcekit-xcode-bsp to ${version}"
+          git commit -m "Update sourcekit-xcode-bsp (${track}) to ${version}"
           git push "https://x-access-token:${GH_TOKEN}@github.com/slime-studio/homebrew-tap.git" "$branch"
           gh pr create \
             --repo slime-studio/homebrew-tap \
-            --title "Update sourcekit-xcode-bsp to ${version}" \
-            --body "Automated formula update for version \`${version}\`.
+            --title "Update sourcekit-xcode-bsp (${track}) to ${version}" \
+            --body "Automated formula update for the \`${track}\` track, version \`${version}\`.
 
           - Prebuilt asset: \`${{ needs.build.outputs.asset-url }}\`
           - SHA-256: \`${{ needs.build.outputs.sha256 }}\`" \
